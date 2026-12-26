@@ -1,0 +1,35 @@
+# Never commit recordings, frames or anything derived from them.
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.m4v
+*.ts
+*.wav
+*.aac
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.tif
+*.tiff
+*.npz
+*.npy
+*.yuv
+
+# project folders and what the stages write into them
+project.json
+analysis/
+merged/
+repaired/
+plated/
+denoised/
+keys/
+qc/
+synth/
+debug/
+*_log.txt
+
+__pycache__/
+*.pyc
+.venv/
