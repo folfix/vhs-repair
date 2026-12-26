@@ -62,6 +62,10 @@ else that does not belong to the film; the sound is cut the same way.
 sets the number of processes). Progress is written to `pipeline_log.txt` and to one log per
 stage in the project folder. Run it again after an interruption: finished chunks are skipped.
 
+A long tape needs a lot of disk: about 2.3 GB per minute of film for the lossless intermediates.
+`--tidy` deletes a stage's chunks as soon as no later stage reads them (about half the peak);
+the stages cannot then be re-run from the middle.
+
 The film is written next to the capture as `<name> - repaired.mp4` unless `--output` says
 otherwise.
 
@@ -99,6 +103,10 @@ fit — which puts back the pitch the tape was recorded with.
 
 `find_content.py` lists the stretches of the capture that have a picture at all (a capture
 starts before the tape plays and runs on after it has ended) and can write them as `keep`.
+
+`check_capture.py` looks a fresh capture over before hours of processing are spent on it:
+repeated frames, gaps in the device's time stamps, how loud the sound is (a silent capture looks
+fine until someone plays it), where the picture is, and the blank edges to crop.
 
 ## Several captures of one tape
 

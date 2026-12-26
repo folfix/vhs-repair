@@ -14,7 +14,7 @@ Stages, in order:
   denoise  stage 2: motion-compensated denoise     -> denoised/
   encode   stage 3: crop, upscale, encode, sound   -> the film
 """
-import os, sys, time, json, argparse, subprocess
+import os, sys, time, json, shutil, argparse, subprocess
 
 ORDER = ["cuts", "lost", "sync", "merge", "repair", "plate", "denoise", "encode"]
 ap = argparse.ArgumentParser()
@@ -25,6 +25,9 @@ ap.add_argument("--to", dest="last", default=ORDER[-1], choices=ORDER)
 ap.add_argument("--sharpen", default="cas=0.5")
 ap.add_argument("--crf", default="16")
 ap.add_argument("--preset", default="slow")
+ap.add_argument("--tidy", action="store_true",
+                help="delete a stage's lossless chunks as soon as no later stage needs them (a long tape "
+                     "otherwise needs about 2.3 GB of disk per minute); the stages cannot be re-run from the middle afterwards")
 a = ap.parse_args()
 if a.work:
     os.environ["VHS_WORK"] = os.path.abspath(a.work)
@@ -52,6 +55,17 @@ def run(name, script, args, logname):
     if rc != 0:
         log("CHAIN STOPPED")
         sys.exit(rc)
+
+
+def tidy(*folders):
+    """Free the disk space of intermediate chunks no later stage reads (only with --tidy)."""
+    if not a.tidy:
+        return
+    for name in folders:
+        d = C.path(name)
+        if os.path.isdir(d):
+            shutil.rmtree(d, ignore_errors=True)
+            log(f"tidy: removed {name}")
 
 
 def synced():
@@ -85,9 +99,11 @@ if __name__ == "__main__":
     if "plate" in todo:
         # the plate stage holds a shot's key frames in every worker: fewer workers to stay within RAM
         run("stage 1b scene plate", "run_plate.py", ["--workers", max(2, w - 3)], "plate_log.txt")
+        tidy("merged", "repaired", "keys")
     if "denoise" in todo:
         run("stage 2 denoise", "run_denoise.py", ["--workers", max(2, w - 1), "--src", C.path("plated"),
                                                   "--out", C.path("denoised")], "denoise_log.txt")
+        tidy("plated")
     if "encode" in todo:
         run("stage 3 upscale+encode", "finalize.py", ["--src", C.path("denoised"), "--sharpen", a.sharpen,
                                                       "--crf", a.crf, "--preset", a.preset], "encode_log.txt")

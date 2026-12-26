@@ -66,6 +66,11 @@ w folderze projektu. Po przerwaniu wystarczy uruchomić ponownie: gotowe fragmen
 
 Film jest zapisywany obok zgrania jako `<nazwa> - repaired.mp4`, chyba że podano `--output`.
 
+Długa kaseta potrzebuje dużo dysku: ok. 2,3 GB na minutę filmu na bezstratne pliki pośrednie.
+`--tidy` usuwa pliki etapu, gdy żaden późniejszy etap już ich nie czyta (mniej więcej połowa
+szczytowego zajęcia); etapów nie da się wtedy uruchomić ponownie od środka.
+
+
 ## Zgrywanie
 
 Etapy oczekują klatek progresywnych w stałym tempie, z których każda pokazuje nowy moment.
@@ -101,6 +106,10 @@ wtedy dźwięk tak, by pasował — co przywraca też wysokość dźwięku, z ja
 
 `find_content.py` wypisuje fragmenty zgrania, w których w ogóle jest obraz (zgranie zaczyna się,
 zanim taśma ruszy, i trwa po jej końcu), i potrafi zapisać je jako `keep`.
+
+`check_capture.py` ogląda świeże zgranie, zanim pójdą na nie godziny obliczeń: powtórzone klatki,
+przerwy w znacznikach czasu urządzenia, głośność dźwięku (nieme zgranie wygląda dobrze, dopóki
+ktoś go nie odsłucha), gdzie jest obraz i jakie puste krawędzie przyciąć.
 
 ## Kilka zgrań jednej kasety
 
