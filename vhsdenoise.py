@@ -61,6 +61,48 @@ class Repaired:
                 p.wait()
 
 
+def film_chunks(directory, keep, check=True):
+    """The chunk files of a stage folder in film order. With check=True the chunks must cover the
+    kept ranges exactly, without a gap; otherwise the reason is returned as the second value."""
+    chunks = Repaired(directory).chunks
+    if not chunks:
+        return [], "no chunks in " + directory
+    if check:
+        pos = keep[0][0]
+        ei = 0
+        for ca, cb, _ in chunks:
+            if ca != pos:
+                if ei + 1 < len(keep) and pos == keep[ei][1] and ca == keep[ei + 1][0]:
+                    ei += 1
+                else:
+                    return [], f"gap in chunks: expected frame {pos}, got chunk starting at {ca}"
+            pos = cb
+        if pos != keep[-1][1]:
+            return [], f"chunks end at {pos}, expected {keep[-1][1]}"
+    return chunks, None
+
+
+def concat_list(directory, chunks):
+    """Write the ffmpeg concat list for the chunks and return its path."""
+    lst = os.path.join(directory, "concat.txt")
+    with open(lst, "w", encoding="utf-8") as f:
+        f.write("ffconcat version 1.0\n")
+        for ca, cb, p in chunks:
+            f.write(f"file '{os.path.basename(p)}'\nduration {(cb - ca) / V.FPS:.6f}\n")
+    return lst
+
+
+def audio_graph(keep, src_index=1):
+    """filter_complex text that cuts the sound of input `src_index` to the kept frame ranges
+    (short fades at the cuts) and joins the pieces; the result is labelled [a]."""
+    parts = []
+    for i, (s, e) in enumerate(keep):
+        d = (e - s) / V.FPS
+        parts.append(f"[{src_index}:a]atrim={s / V.FPS:.3f}:{e / V.FPS:.3f},asetpts=PTS-STARTPTS,"
+                     f"afade=t=in:st=0:d=0.02,afade=t=out:st={d - 0.02:.3f}:d=0.02[a{i}]")
+    return ";".join(parts) + ";" + "".join(f"[a{i}]" for i in range(len(keep))) + f"concat=n={len(keep)}:v=0:a=1[a]"
+
+
 class G:
     __slots__ = ("idx", "yuv", "half", "ys")
 

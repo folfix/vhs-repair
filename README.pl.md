@@ -97,6 +97,21 @@ python run_all.py --work D:\praca\kaseta1
 z tego folderu.) Usuwa tylko te wyniki pośrednie, które zależą od klatek objętych nowym
 zgraniem, więc ponownie liczy się tylko ta część filmu.
 
+## Przekazanie filmu do innego programu
+
+`finalize.py` robi gotowy film H.264. Jeśli dalej ma pracować inny program (VapourBox, Hybrid,
+montaż) — czyszczenie chromy, usuwanie halo, inne skalowanie, naprawa dźwięku — daj mu naprawiony
+obraz zamiast gotowego filmu, żeby nic nie było odszumiane, ostrzone i kompresowane dwa razy:
+
+```
+python export_master.py --stage denoised      (albo --stage plated: naprawione, bez odszumiania)
+```
+
+Fragmenty są łączone bez ponownego kodowania w jeden bezstratny plik (FFV1, YUV 4:4:4, rozmiar,
+liczba klatek i znaczniki kolorów jak w zgraniu; dźwięk jako FLAC). W drugim programie zostaw
+usuwanie przeplotu wyłączone dla zgrania progresywnego, nie odszumiaj drugi raz po
+`--stage denoised` i sprawdź w podglądzie, czy nie przelicza kolorów pliku już oznaczonego BT.709.
+
 ## Sprawdzanie wyniku
 
 | Skrypt | Do czego |

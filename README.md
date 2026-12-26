@@ -96,6 +96,21 @@ python run_all.py --work D:\work\tape1
 only the intermediate results that depend on the frames the new capture covers, so just that part
 of the film is recomputed.
 
+## Handing the film over to another tool
+
+`finalize.py` makes a finished H.264 film. If more processing follows in another program (VapourBox,
+Hybrid, an editor) — chroma clean-up, dehaloing, a different upscaler, sound restoration — give it
+the repaired picture instead, so that nothing is denoised, sharpened and compressed twice:
+
+```
+python export_master.py --stage denoised      (or --stage plated: repaired, not denoised)
+```
+
+The chunks are joined without re-encoding into one lossless file (FFV1, YUV 4:4:4, the size, frame
+rate and colour tags of the capture; sound as FLAC). In the other program leave deinterlacing off
+for a progressive capture, do not denoise a second time after `--stage denoised`, and check in its
+preview that it does not convert the colours of a file that is already tagged BT.709.
+
 ## Checking the result
 
 | Script | Purpose |

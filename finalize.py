@@ -19,29 +19,10 @@ ap.add_argument("--crf", default="16")
 ap.add_argument("--preset", default="slow")
 a = ap.parse_args()
 
-chunks = DN.Repaired(a.src).chunks
-if not chunks:
-    sys.exit("no chunks in " + a.src)
-if not a.no_audio and not a.force:
-    # the full film must be contiguous over the kept ranges
-    exp = [k for k in KEEP]
-    pos = exp[0][0]
-    ei = 0
-    for ca, cb, _ in chunks:
-        if ca != pos:
-            if ei + 1 < len(exp) and pos == exp[ei][1] and ca == exp[ei + 1][0]:
-                ei += 1
-            else:
-                sys.exit(f"gap in chunks: expected frame {pos}, got chunk starting at {ca}")
-        pos = cb
-    if pos != exp[-1][1]:
-        sys.exit(f"chunks end at {pos}, expected {exp[-1][1]}")
-
-lst = os.path.join(a.src, "concat.txt")
-with open(lst, "w", encoding="utf-8") as f:
-    f.write("ffconcat version 1.0\n")
-    for ca, cb, p in chunks:
-        f.write(f"file '{os.path.basename(p)}'\nduration {(cb - ca) / V.FPS:.6f}\n")
+chunks, why = DN.film_chunks(a.src, KEEP, check=not a.no_audio and not a.force)
+if why:
+    sys.exit(why)
+lst = DN.concat_list(a.src, chunks)
 
 total = sum(cb - ca for ca, cb, _ in chunks)
 cl, ct, cr, cb_ = C.CROP
@@ -58,13 +39,7 @@ vf += ",setparams=" + ":".join(f"{k}={v}" for k, v in tag.items() if v)
 cmd = [V.FF, "-hide_banner", "-loglevel", "warning", "-stats", "-y", "-f", "concat", "-safe", "0", "-r", V.FPS_STR, "-i", lst]
 if not a.no_audio:
     cmd += ["-i", V.SRC]
-    parts = []
-    for i, (s, e) in enumerate(KEEP):
-        d = (e - s) / V.FPS
-        parts.append(f"[1:a]atrim={s / V.FPS:.3f}:{e / V.FPS:.3f},asetpts=PTS-STARTPTS,"
-                     f"afade=t=in:st=0:d=0.02,afade=t=out:st={d - 0.02:.3f}:d=0.02[a{i}]")
-    fc = f"[0:v]{vf}[v];" + ";".join(parts) + ";" + "".join(f"[a{i}]" for i in range(len(KEEP))) + \
-         f"concat=n={len(KEEP)}:v=0:a=1[a]"
+    fc = f"[0:v]{vf}[v];" + DN.audio_graph(KEEP)
     cmd += ["-filter_complex", fc, "-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "256k"]
 else:
     cmd += ["-vf", vf, "-an"]
