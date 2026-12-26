@@ -10,10 +10,20 @@ same moment. For every frame of the main capture:
   2. its levels are matched (gain / offset of luma, offset of chroma),
   3. it is trusted only where it demonstrably shows the same picture: clean pixels around must
      agree with the main frame,
-  4. pixels of the main frame are replaced where the main frame is damaged and the reference is
-     not: spatial streak candidates confirmed by the reference, streaks that show up only in the
-     difference of the captures, everything that disagrees inside heavily damaged zones, and -
-     with two or more extra captures - whatever the main capture alone disagrees about (vote).
+  4. a pixel of the main frame is replaced by the other capture's pixel
+       - where the main capture's previous and next frame (motion-compensated) agree with each
+         other, the main frame is off both of them, and the other capture fits both, in
+         brightness and colour: a dropout lives in one frame of one playback, so the frame that
+         carries it is the odd one out - while real detail or a difference between the captures
+         (levels, sharpness, a line of offset) shows in the neighbouring frames too and changes
+         nothing. Where the motion cannot be followed nothing is taken (stage 1 repairs there);
+       - or, with two or more extra captures, when they agree with each other and the main frame
+         is far off (damage that sits in the same place for many frames).
+     Tested on real captures: rules that judge the SHAPE of the difference (streak candidates,
+     dense zones) replaced more good pixels than damaged ones, because a clean capture is full of
+     thin horizontal detail and two captures never match to the pixel. Agreement over time does.
+  5. a frame the main capture merely repeats (see vhssync) is replaced by another capture's frame
+     of that moment, like a frame lost as a whole.
 
 Nothing is invented: every replaced pixel is a real pixel of another capture of the same moment.
 The result keeps the main capture's frame numbers; the later stages treat it as the source.
@@ -25,15 +35,10 @@ import vhsfix as V
 W, H = V.W, V.H
 
 M = dict(
-    run=7,                 # shortest streak (px)
-    th_conf=10.0,          # a streak candidate is confirmed when its run-averaged difference to the
-    k_conf=1.2,            # reference exceeds this many levels / noise sigmas of the pair
-    th_cconf=10.0, k_cconf=2.0,      # the same for chroma streaks
-    th_dstreak=24.0, k_dstreak=2.8,  # streak visible only in the difference of the captures
-    streak_margin=8,       # ... the main frame must look this much more streak-like than the reference
-    white=222, black=28,   # ... or be burnt out / blacked out where the reference is not
-    zone_density=0.16,     # confirmed-damage density that makes a heavy zone
-    th_soft=6.0, k_soft=0.9,         # disagreement needed inside a heavy zone
+    th_time=18.0, k_time=2.0,        # how much better (levels / noise sigmas of the pair) the other capture must
+                                     # agree with the neighbouring frames than the main frame does
+    th_colour=16,          # ... and how far its colour (|dU| + |dV|) may be from theirs
+    run=7,                 # vote: shortest horizontal run of disagreeing pixels
     th_imp=36.0, k_imp=3.5,          # vote: disagreement with two agreeing extra captures
     th_agree=14.0,         # ... which may differ from each other by no more than this
     trust_k=1.6, trust_add=2.0,      # local mean difference allowed, relative to the frame median
@@ -43,7 +48,6 @@ M = dict(
     lost_ok=0.5,           # share of a stand-in frame that must connect to the previous frame
 )
 
-K_RUN = cv2.getStructuringElement(cv2.MORPH_RECT, (M["run"], 1))
 _GX, _GY = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
 
 
@@ -144,6 +148,14 @@ def register(a, b):
     return bw, usable, dict(direct=direct, shift=shift, levels=lv)
 
 
+def witness(a, b):
+    """A neighbouring frame b of the main capture, motion-compensated onto frame a.
+    Returns (yuv, valid mask): where the motion could be followed, it shows what a should show."""
+    fl, bad = V.raw_flow(a.half, b.half)
+    maps, valid = V.to_full(fl, bad)
+    return cv2.remap(b.yuv, maps[0], maps[1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE), valid
+
+
 def stand_in(b, shift, lv, prev_half):
     """A whole frame of another capture for a frame the main capture lost completely."""
     maps = (_GX + shift[0], _GY + shift[1])
@@ -180,53 +192,53 @@ def reference(a_yuv, aligned):
     return ref, nok >= 1, agree
 
 
-def merge_frame(a, aligned):
-    """a: V.F of the main frame; aligned: [(yuv, usable)] from register(). Returns (yuv, stats)."""
+def merge_frame(a, aligned, prev=None, nxt=None):
+    """a: V.F of the main frame; aligned: [(yuv, usable)] from register(); prev / nxt: the frames
+    of the main capture before and after it as (yuv, valid) from witness(), or None.
+    Returns (yuv, stats)."""
     A = a.yuv
     R, ok, agree = reference(A, aligned)
-    ya, yr = A[:, :, 0], R[:, :, 0]
-    dy = ya.astype(np.float32) - yr.astype(np.float32)
-    dc = cv2.absdiff(A[:, :, 1], R[:, :, 1]).astype(np.float32) + cv2.absdiff(A[:, :, 2], R[:, :, 2])
+    ya, yr = A[:, :, 0].astype(np.int16), R[:, :, 0].astype(np.int16)
+    dy = np.abs(ya - yr)
     admg = (a.cand > 0) | (cv2.dilate(a.cc, V.K_H13) > 0)
     # noise of a pair of captures, measured against each extra separately (the difference to a
     # median reference would be zero wherever the main frame itself is the median)
-    sigs, sigcs = [], []
+    sigs = []
     for bw, us in aligned:
         quiet = (us & ~admg)[::2, ::2]
         if int(quiet.sum()) > 2000:
-            sigs.append(1.4826 * float(np.median(cv2.absdiff(ya, bw[:, :, 0])[::2, ::2][quiet])))
-            c = cv2.absdiff(A[:, :, 1], bw[:, :, 1])[::2, ::2].astype(np.float32) + cv2.absdiff(A[:, :, 2], bw[:, :, 2])[::2, ::2]
-            sigcs.append(1.4826 * float(np.median(c[quiet])))
+            sigs.append(1.4826 * float(np.median(cv2.absdiff(A[:, :, 0], bw[:, :, 0])[::2, ::2][quiet])))
     sig = float(np.clip(min(sigs), 2.0, 20.0)) if sigs else 8.0
-    sigc = float(np.clip(min(sigcs), 2.0, 14.0)) if sigcs else 5.0
 
-    dh = cv2.blur(dy, (M["run"], 1))
-    th = max(M["th_conf"], M["k_conf"] * sig)
-    conf = ((a.cb > 0) & (dh > th)) | ((a.cd > 0) & (dh < -th))
-    conf |= (a.cc > 0) & (cv2.blur(dc, (13, 1)) > max(M["th_cconf"], M["k_cconf"] * sigc))
-
-    # streaks seen only in the difference: the main frame must be the one that carries them
-    ths = max(M["th_dstreak"], M["k_dstreak"] * sig)
-    ds = V.run_open((dy > ths).view(np.uint8), K_RUN) | V.run_open((dy < -ths).view(np.uint8), K_RUN)
-    if ds.any():
-        hat = lambda y: cv2.max(cv2.morphologyEx(y, cv2.MORPH_TOPHAT, V.K_V7), cv2.morphologyEx(y, cv2.MORPH_BLACKHAT, V.K_V7))
-        streaky = hat(ya).astype(np.int16) > hat(yr).astype(np.int16) + M["streak_margin"]
-        burnt = ((ya >= M["white"]) & (yr < M["white"])) | ((ya <= M["black"]) & (yr > M["black"]))
-        conf |= (ds > 0) & (streaky | burnt)
-    conf &= ok
-
-    take = cv2.dilate(conf.view(np.uint8), V.K_GROW) > 0
-    dens = cv2.blur(conf.astype(np.float32), (25, 9))
-    zone = cv2.dilate((dens > M["zone_density"]).view(np.uint8), V.K_ZONE) > 0
-    take |= zone & ((np.abs(dy) > max(M["th_soft"], M["k_soft"] * sig)) | (dc > max(M["th_soft"], 2.0 * sigc)))
+    by_time = np.zeros((H, W), bool)
+    thr = max(M["th_time"], M["k_time"] * sig)
+    if prev is not None and nxt is not None:
+        (P, pv), (Q, qv) = prev, nxt
+        py, qy = P[:, :, 0].astype(np.int16), Q[:, :, 0].astype(np.int16)
+        # the two witnesses must agree with each other (a dropout in frame a is then the only thing
+        # that differs); where they do not - motion that could not be followed, damage in one of
+        # them - nothing can be told this way
+        still = pv & qv & (cv2.blur(np.abs(py - qy).astype(np.float32), (5, 3)) < thr)
+        em = np.minimum(np.abs(ya - py), np.abs(ya - qy))          # the main frame is off both
+        er = np.maximum(np.abs(yr - py), np.abs(yr - qy))          # the other capture fits both
+        gain = cv2.blur((em - er).astype(np.float32), (5, 1))      # damage comes in horizontal runs
+        cdif = lambda x, y: cv2.absdiff(x[:, :, 1], y[:, :, 1]).astype(np.int16) + cv2.absdiff(x[:, :, 2], y[:, :, 2])
+        colour = np.maximum(cdif(R, P), cdif(R, Q)) < M["th_colour"]        # ... in colour as well
+        fit = ok & still & colour
+        core = fit & (gain > thr) & (dy > 0.6 * thr)
+        by_time = core | ((cv2.dilate(core.view(np.uint8), V.K_GROW) > 0) & fit & (gain > 0.4 * thr))
+    by_vote = np.zeros((H, W), bool)
     if agree is not None:
-        take |= agree & (np.abs(dy) > max(M["th_imp"], M["k_imp"] * sig))
-    take &= ok
+        # damage comes in horizontal runs; a lone pixel that differs is detail, noise or misregistration
+        far = (dy > max(M["th_imp"], M["k_imp"] * sig)).astype(np.float32)
+        run = cv2.dilate((cv2.blur(far, (M["run"], 1)) > 0.99).view(np.uint8), np.ones((1, M["run"]), np.uint8)) > 0
+        by_vote = agree & ok & run & (far > 0) & ~by_time
+    take = by_time | by_vote
 
     out = A.copy()
     cv2.copyTo(R, take.view(np.uint8), out)
-    return out, dict(taken=float(take.mean()), confirmed=float(conf.mean()), usable=float(ok.mean()),
-                     zone=float(zone.mean()), sigma=sig, cand=float(admg.mean()))
+    return out, dict(taken=float(take.mean()), by_time=float(by_time.mean()), by_vote=float(by_vote.mean()),
+                     usable=float(ok.mean()), sigma=sig, cand=float(admg.mean()))
 
 
 class Cursor:
@@ -246,15 +258,16 @@ class Cursor:
         return self.frame
 
 
-KEYS = ["taken", "confirmed", "usable", "zone", "sigma", "cand", "extras", "lost", "gain", "dx", "dy"]
+KEYS = ["taken", "by_time", "by_vote", "usable", "sigma", "cand", "extras", "lost", "gain", "dx", "dy"]
 
 
 def merge_range(a, b, extras, main_src=None, lost=frozenset()):
     """Yield (frame number, merged yuv, stats) for main frames [a, b).
 
     extras: [(path, map)] where map[t] is the frame of that capture showing main frame t, or -1.
-    lost:   main frames that are garbage as a whole; they are replaced by an extra capture's frame
-            when one exists (otherwise they stay as read_frames delivers them)."""
+    lost:   main frames that are garbage as a whole or a mere repeat of the frame before; they are
+            replaced by an extra capture's frame of that moment when one exists (otherwise they
+            stay as read_frames delivers them)."""
     curs = []
     for path, mp in extras:
         js = mp[a:b]
@@ -262,9 +275,14 @@ def merge_range(a, b, extras, main_src=None, lost=frozenset()):
         curs.append(Cursor(path, int(js.min()), int(js.max())) if js.size else None)
     last = [None] * len(extras)                # last good (shift, levels) per extra
     prev_half = None
-    for k, yuv in enumerate(V.read_frames(a, b - a, src=main_src, raw=True)):
-        t = a + k
-        fa = V.F(t, yuv)
+    first = max(0, a - 1)
+    it = V.read_frames(first, b - first + 1, src=main_src, raw=True)
+    mk = lambda t, yuv: V.F(t, yuv) if yuv is not None else None
+    prev = mk(a - 1, next(it)) if first < a else None
+    cur = mk(a, next(it))
+    for t in range(a, b):
+        nxt = mk(t + 1, next(it, None))
+        fa, yuv = cur, cur.yuv
         st = dict.fromkeys(KEYS, 0.0)
         out = yuv
         fb = []
@@ -294,8 +312,11 @@ def merge_range(a, b, extras, main_src=None, lost=frozenset()):
                 last[i] = (r[2]["shift"], r[2]["levels"])
                 st["gain"], st["dx"], st["dy"] = r[2]["levels"][0], r[2]["shift"][0], r[2]["shift"][1]
             if aligned:
-                out, ms = merge_frame(fa, aligned)
+                # the neighbouring frames only serve as witnesses; one that is lost itself is no witness
+                wit = [witness(fa, f) if f is not None and f.idx not in lost else None for f in (prev, nxt)]
+                out, ms = merge_frame(fa, aligned, wit[0], wit[1])
                 st.update(ms)
                 st["extras"] = float(len(aligned))
         prev_half = V.make_half(out[:, :, 0], fa.cand) if out is yuv else V.make_half(out[:, :, 0], np.zeros((H, W), np.uint8))
         yield t, out, st
+        prev, cur = cur, nxt

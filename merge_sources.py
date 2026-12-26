@@ -51,12 +51,12 @@ def job(args):
         return a, b, b - a, 0.0, True
     main_path, extras = SY.load(sync_file)
     own = os.path.normcase(os.path.abspath(main_path)) == os.path.normcase(os.path.abspath(V.SRC))
+    lost = (set(V.LOST) if own else set()) | set(json.load(open(sync_file, encoding="utf-8"))["main"].get("repeats", []))
     t0 = time.time()
     tmp = base + ".part.mkv"
     enc = V.chunk_writer(tmp)
     rows = []
-    for t, out, st in MG.merge_range(a, b, extras, main_src=None if own else main_path,
-                                     lost=V.LOST if own else frozenset()):
+    for t, out, st in MG.merge_range(a, b, extras, main_src=None if own else main_path, lost=frozenset(lost)):
         enc.stdin.write(np.ascontiguousarray(out.transpose(2, 0, 1)).tobytes())
         rows.append([t] + [round(st[k], 5) for k in MG.KEYS])
     enc.stdin.close()

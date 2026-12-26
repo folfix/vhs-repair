@@ -34,7 +34,11 @@ for path, mp in extras:
     tiles.append((os.path.basename(path) + " aligned", V.bgr(bw)))
     tiles.append(("usable", cv2.cvtColor(usable.astype(np.uint8) * 255, cv2.COLOR_GRAY2BGR)))
 if al:
-    out, st = MG.merge_frame(fa, al)
+    wit = []
+    for u in (t - 1, t + 1):
+        fr = next(V.read_frames(u, 1, src=None if own else main_path, raw=True), None) if u >= 0 else None
+        wit.append(MG.witness(fa, V.F(u, fr)) if fr is not None else None)
+    out, st = MG.merge_frame(fa, al, wit[0], wit[1])
     print({k: round(v, 4) for k, v in st.items()})
     tiles.append(("merged", V.bgr(out)))
     ch = (out != fa.yuv).any(2)

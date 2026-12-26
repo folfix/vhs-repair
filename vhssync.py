@@ -8,7 +8,11 @@ extra capture this module finds, frame by frame, which of its frames shows the s
      over all frame offsets (FFT),
   3. the offset is then followed frame by frame (a capture program drops or repeats a frame now
      and then, which moves the offset by one) with a shortest-path search,
-  4. stretches where the two captures do not show the same picture are left unmatched.
+  4. stretches where the two captures do not show the same picture are left unmatched,
+  5. frames a capture merely repeats are not used: a capture program that has no new frame from
+     the device shows the previous one again, so that frame shows the wrong moment. A repeat is
+     unmistakable on tape - a new frame always differs from the one before by the tape noise,
+     a repeated one by next to nothing.
 
 The pixel-accurate part (geometry, levels) is done later, per frame, by vhsmerge.
 """
@@ -29,6 +33,10 @@ S = dict(
     switch=0.04,       # cost of changing the offset by one frame
     sim_ok=0.80,       # pairs less similar than this (median over `gate` frames) are not the same moment
     gate=25,
+    repeat=0.15,       # a frame that differs from the one before by less than this share of the usual
+    repeat_win=51,     # difference (median over this many frames) is a repeat
+    steady=151,        # frames over which the prevailing offset is taken
+    steady_tol=0.03,   # a frame is matched at the prevailing offset unless another offset fits this much better
 )
 
 
@@ -60,6 +68,71 @@ def thumbnails(path, cache_dir):
     os.makedirs(cache_dir, exist_ok=True)
     np.save(fn, th)
     return th
+
+
+def _window_median(x, k):
+    pad = np.pad(x, (k // 2, k - 1 - k // 2), mode="edge")
+    return np.median(np.lib.stride_tricks.sliding_window_view(pad, k), axis=1)
+
+
+def steps(path, cache_dir):
+    """float32 [frames]: mean absolute difference of every frame to the frame before (reduced luma)."""
+    st = os.stat(path)
+    key = hashlib.sha1(f"{os.path.abspath(path)}|{st.st_size}|{int(st.st_mtime)}|steps".encode()).hexdigest()[:12]
+    fn = os.path.join(cache_dir, f"steps_{key}.npy")
+    if os.path.exists(fn):
+        return np.load(fn)
+    w, h = 352, 240
+    vf = f"crop=iw-64:ih-96:32:48,scale={w}:{h}:flags=area,format=gray"
+    p = subprocess.Popen([V.FF, "-hide_banner", "-loglevel", "error", "-i", path, "-an", "-vf", vf,
+                          "-f", "rawvideo", "-pix_fmt", "gray", "-"], stdout=subprocess.PIPE, bufsize=w * h * 8)
+    d, prev = [], None
+    while True:
+        buf = p.stdout.read(w * h)
+        if len(buf) < w * h:
+            break
+        f = np.frombuffer(buf, np.uint8).astype(np.int16)
+        d.append(0.0 if prev is None else float(np.abs(f - prev).mean()))
+        prev = f
+    p.wait()
+    d = np.array(d, np.float32)
+    os.makedirs(cache_dir, exist_ok=True)
+    np.save(fn, d)
+    return d
+
+
+def repeats(path, cache_dir):
+    """bool [frames]: the frame is a copy of the frame before it."""
+    d = steps(path, cache_dir).astype(np.float64)
+    usual = _window_median(d, S["repeat_win"])
+    rep = (d < S["repeat"] * usual) & (usual > 0.5)
+    rep[0] = False
+    return rep
+
+
+def steady(delta, sim, sa, va, sb, vb):
+    """The prevailing offset of every frame of b, and whether the frame can be matched at it.
+
+    The shortest-path offsets wander by a frame where the picture hardly moves or is damaged;
+    two captures made the same way keep one offset for minutes. A frame is matched at the
+    prevailing offset unless a different offset fits it clearly better (then it is left out:
+    it may be a real slip, and a frame of the wrong moment would be taken for damage)."""
+    k = S["steady"]
+    pad = np.pad(delta, (k // 2, k - 1 - k // 2), mode="edge")
+    win = np.lib.stride_tricks.sliding_window_view(pad, k)
+    lo = int(delta.min())
+    cnt = np.stack([(win == v).sum(1) for v in range(lo, int(delta.max()) + 1)])
+    mode = cnt.argmax(0) + lo
+    j = np.arange(len(sb))
+    t = j + mode
+    inside = (t >= 0) & (t < len(sa))
+    tc = np.clip(t, 0, len(sa) - 1)
+    sim_m = np.einsum("ij,ij->i", sb, sa[tc])
+    ok = inside & vb & va[tc]
+    sim_m = np.where(ok, sim_m, np.nan)
+    best = np.where(np.isnan(sim), -1.0, sim)
+    fits = ok & ((mode == delta) | (sim_m >= best - S["steady_tol"]))
+    return mode, sim_m, fits
 
 
 def unit(th):
@@ -169,19 +242,23 @@ def align(main_path, extra_path, cache_dir):
     sb, vb = unit(tb)
     d0, score, second = coarse(sa, va, sb, vb)
     delta, sim, side = follow(sa, va, sb, vb, d0)
-    good = gate(sim)
+    mode, sim_m, fits = steady(delta, sim, sa, va, sb, vb)
+    rep_b = repeats(extra_path, cache_dir)[:len(sb)]
+    good = gate(sim_m) & fits & ~rep_b
     mp = np.full(len(sa), -1, np.int32)
     q = np.full(len(sa), -1.0, np.float32)
     for j in np.nonzero(good)[0]:
-        t = j + int(delta[j])
-        s = 0.0 if np.isnan(sim[j]) else float(sim[j])
+        t = j + int(mode[j])
+        s = 0.0 if np.isnan(sim_m[j]) else float(sim_m[j])
         if 0 <= t < len(mp) and s > q[t]:
             mp[t], q[t] = j, s
     used = mp >= 0
     rep = dict(path=extra_path, frames=int(len(sb)), offset=int(d0), score=round(score, 4),
                runner_up=round(second, 4), matched=int(used.sum()),
-               mean_similarity=round(float(np.nanmean(sim[good])) if good.any() else 0.0, 4),
-               neighbour_cost_ratio=round(side, 2), runs=runs(mp))
+               mean_similarity=round(float(np.nanmean(sim_m[good])) if good.any() else 0.0, 4),
+               neighbour_cost_ratio=round(side, 2), repeated_frames=int(rep_b.sum()),
+               off_the_prevailing_offset=int((gate(sim_m) & ~fits).sum()),
+               offsets=sorted({int(v) for v in mode[good]}), runs=runs(mp))
     return mp, rep
 
 

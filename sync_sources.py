@@ -24,7 +24,10 @@ if __name__ == "__main__":
 
     pm = SY.probe(a.main)
     print(f"main : {a.main}\n       {pm['width']}x{pm['height']} {pm['fps']:.3f} fps, {pm['frames']} frames", flush=True)
-    res = dict(main=dict(path=a.main, frames=int(len(SY.thumbnails(a.main, a.cache)))), extras=[])
+    rep_main = SY.repeats(a.main, a.cache)
+    res = dict(main=dict(path=a.main, frames=int(len(SY.thumbnails(a.main, a.cache))),
+                         repeats=[int(v) for v in rep_main.nonzero()[0]]), extras=[])
+    print(f"       repeated frames in the main capture: {int(rep_main.sum())}", flush=True)
     bad = False
     for e in a.extra:
         pe = SY.probe(e)
@@ -42,6 +45,8 @@ if __name__ == "__main__":
               f"(next best elsewhere {rep['runner_up']:.3f}) -> {'OK' if sure else 'UNCERTAIN'}")
         print(f"       matched {rep['matched']} frames of the main capture in {len(rep['runs'])} run(s), "
               f"mean similarity {rep['mean_similarity']:.3f}, neighbour-offset cost ratio {rep['neighbour_cost_ratio']}")
+        print(f"       repeated frames in this capture (not used): {rep['repeated_frames']}; frames left out because a "
+              f"different offset fits them better: {rep['off_the_prevailing_offset']}; offsets in use: {rep['offsets']}")
         for s, t, j0 in rep["runs"][:12]:
             print(f"         main {s:6d}-{t:6d}  <->  extra {j0:6d}-{j0 + t - s:6d}   (offset {s - j0:+d})")
         if len(rep["runs"]) > 12:
