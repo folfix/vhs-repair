@@ -7,6 +7,7 @@ neighbour matches (fast motion, occlusion) a gentle edge-preserving spatial filt
 import os, re, glob, subprocess
 import numpy as np
 import cv2
+import vhsconfig as C
 import vhsfix as V
 
 W, H, HW, HH = V.W, V.H, V.HW, V.HH
@@ -94,13 +95,31 @@ def concat_list(directory, chunks):
 
 def audio_graph(keep, src_index=1):
     """filter_complex text that cuts the sound of input `src_index` to the kept frame ranges
-    (short fades at the cuts) and joins the pieces; the result is labelled [a]."""
+    (short fades at the cuts) and joins the pieces; the result is labelled [a].
+
+    A tape deck that runs a little off its nominal speed makes the sound last slightly longer or
+    shorter than the frames at the nominal frame rate: the sound is first resampled by
+    project.json's audio_stretch (which also restores the recorded pitch) and moved by
+    audio_offset, so that the frame times below hold for it."""
+    pre, src = "", f"[{src_index}:a]"
+    if abs(C.AUDIO_STRETCH - 1.0) > 1e-7 or abs(C.AUDIO_OFFSET) > 1e-4:
+        ch = []
+        if abs(C.AUDIO_STRETCH - 1.0) > 1e-7:
+            if not C.AUDIO_RATE:
+                raise SystemExit("project.json has audio_stretch but no audio_rate")
+            ch += [f"asetrate={C.AUDIO_RATE / C.AUDIO_STRETCH:.4f}", "aresample=48000"]
+        if C.AUDIO_OFFSET > 1e-4:
+            ch.append(f"adelay={C.AUDIO_OFFSET * 1000:.1f}:all=1")
+        elif C.AUDIO_OFFSET < -1e-4:
+            ch += [f"atrim=start={-C.AUDIO_OFFSET:.4f}", "asetpts=PTS-STARTPTS"]
+        n = len(keep)
+        pre = f"[{src_index}:a]" + ",".join(ch) + (f",asplit={n}" if n > 1 else "") + "".join(f"[s{i}]" for i in range(n)) + ";"
     parts = []
     for i, (s, e) in enumerate(keep):
         d = (e - s) / V.FPS
-        parts.append(f"[{src_index}:a]atrim={s / V.FPS:.3f}:{e / V.FPS:.3f},asetpts=PTS-STARTPTS,"
+        parts.append(f"{f'[s{i}]' if pre else src}atrim={s / V.FPS:.3f}:{e / V.FPS:.3f},asetpts=PTS-STARTPTS,"
                      f"afade=t=in:st=0:d=0.02,afade=t=out:st={d - 0.02:.3f}:d=0.02[a{i}]")
-    return ";".join(parts) + ";" + "".join(f"[a{i}]" for i in range(len(keep))) + f"concat=n={len(keep)}:v=0:a=1[a]"
+    return pre + ";".join(parts) + ";" + "".join(f"[a{i}]" for i in range(len(keep))) + f"concat=n={len(keep)}:v=0:a=1[a]"
 
 
 class G:

@@ -178,6 +178,26 @@ def read_frames(start, count, src=None, raw=False):
         yield from _read_file(pos, end - pos, src)
 
 
+_MATRIX = {"bt709": "709", "bt470bg": "470bg", "smpte170m": "170m"}
+
+
+def _like_main(src):
+    """ffmpeg options that bring the frames of another capture to the main capture's size and
+    colour coding (a capture made another way may be wider, or store BT.709 where the main one
+    stores BT.601). Nothing for the main capture itself or a capture that already matches."""
+    info = C.EXTRA_INFO.get(os.path.normcase(os.path.abspath(src))) if src else None
+    if not info:
+        return []
+    mine, theirs = _MATRIX.get(C.COLOR.get("space")), _MATRIX.get(info.get("space"))
+    recode = bool(mine and theirs and {mine, theirs} != {"470bg", "170m"} and mine != theirs)
+    if (int(info.get("width", W)), int(info.get("height", H))) == (W, H) and not recode:
+        return []
+    f = f"zscale=w={W}:h={H}:filter=bicubic"
+    if recode:
+        f += f":matrixin={theirs}:matrix={mine}:rangein=limited:range=limited"
+    return ["-vf", f + ",format=yuv444p"]
+
+
 def _read_file(start, count, src):
     first = start
     if src is None:
@@ -186,8 +206,8 @@ def _read_file(start, count, src):
     skip = start - first
     ss = max(first / FPS - 0.01, 0.0)
     cmd = [FF, "-hide_banner", "-loglevel", "error", "-ss", f"{ss:.4f}", "-i", src or SRC,
-           "-frames:v", str(count + skip), "-an", "-sws_flags", "bicubic+accurate_rnd+full_chroma_int",
-           "-f", "rawvideo", "-pix_fmt", "yuv444p", "-"]
+           "-frames:v", str(count + skip), "-an"] + _like_main(src) + [
+           "-sws_flags", "bicubic+accurate_rnd+full_chroma_int", "-f", "rawvideo", "-pix_fmt", "yuv444p", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=W * H * 3 * 4)
     n = W * H * 3
     prev = None

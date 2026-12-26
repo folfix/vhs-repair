@@ -23,19 +23,21 @@ if __name__ == "__main__":
         sys.exit("no extra captures given (project.json: extra_sources)")
 
     pm = SY.probe(a.main)
-    print(f"main : {a.main}\n       {pm['width']}x{pm['height']} {pm['fps']:.3f} fps, {pm['frames']} frames", flush=True)
     rep_main = SY.repeats(a.main, a.cache)
+    print(f"main : {a.main}\n       {pm['width']}x{pm['height']} {pm['fps']:.3f} fps, {len(rep_main)} frames", flush=True)
     res = dict(main=dict(path=a.main, frames=int(len(SY.thumbnails(a.main, a.cache))),
                          repeats=[int(v) for v in rep_main.nonzero()[0]]), extras=[])
     print(f"       repeated frames in the main capture: {int(rep_main.sum())}", flush=True)
     bad = False
     for e in a.extra:
         pe = SY.probe(e)
-        print(f"extra: {e}\n       {pe['width']}x{pe['height']} {pe['fps']:.3f} fps, {pe['frames']} frames", flush=True)
-        if (pe["width"], pe["height"]) != (pm["width"], pm["height"]) or abs(pe["fps"] - pm["fps"]) > 1e-3:
-            print("       ! different picture size or frame rate than the main capture - skipped")
+        print(f"extra: {e}\n       {pe['width']}x{pe['height']} {pe['fps']:.3f} fps", flush=True)
+        if abs(pe["fps"] - pm["fps"]) > 1e-3:
+            print("       ! different frame rate than the main capture - skipped")
             bad = True
             continue
+        if (pe["width"], pe["height"]) != (pm["width"], pm["height"]):
+            print("       different picture size: its frames are resized to the main capture's (project.json: extra_info)")
         if not pe["cfr"]:
             print("       ! variable frame rate - frame numbers may be unreliable")
         mp, rep = SY.align(a.main, e, a.cache)

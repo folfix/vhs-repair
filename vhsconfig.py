@@ -11,7 +11,12 @@ A project is a working folder that holds `project.json` (written by init_project
   "crop": [3, 2, 3, 2],                        blanking cut off before upscaling: left, top, right, bottom
   "output_size": [1440, 1080],
   "width": 768, "height": 576, "fps": [25, 1], "frames": 79497,    measured by init_project.py
-  "color": {"range": "tv", "space": "bt709", "primaries": "bt709", "trc": "bt709"}   as tagged in the source
+  "color": {"range": "tv", "space": "bt709", "primaries": "bt709", "trc": "bt709"},  as tagged in the source
+  "extra_info": [{"path": "...", "width": 768, "height": 576, "space": "bt709"}],     what the extra captures are like
+  "audio_rate": 44100,                         sample rate of the main capture's sound
+  "audio_stretch": 1.000964,                   the sound is resampled to last this many times longer (tape deck
+                                               speed: see capture_dshow.py, audio_align.py); 1 = leave alone
+  "audio_offset": 0.0                          seconds the sound is moved later (negative: earlier)
 }
 
 Which folder is the project: the environment variable VHS_WORK, otherwise the current directory.
@@ -53,6 +58,10 @@ OUTPUT = _c.get("output") or os.path.splitext(SOURCE)[0] + " - repaired.mp4"
 CROP = tuple(int(x) for x in (_c.get("crop") or [0, 0, 0, 0]))
 COLOR = dict(_c.get("color") or {})
 OUT_SIZE = tuple(int(x) for x in (_c.get("output_size") or [1440, 1080]))
+EXTRA_INFO = {os.path.normcase(os.path.abspath(e["path"])): e for e in (_c.get("extra_info") or [])}
+AUDIO_RATE = int(_c.get("audio_rate") or 0)
+AUDIO_STRETCH = float(_c.get("audio_stretch") or 1.0)
+AUDIO_OFFSET = float(_c.get("audio_offset") or 0.0)
 
 
 def path(*parts):

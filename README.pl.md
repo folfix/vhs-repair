@@ -79,8 +79,28 @@ Dwie rzeczy psują to, zanim plik powstanie, i żaden późniejszy etap ich nie 
 * **Usuwanie przeplotu, którego nie ma.** Wiele grabberów USB samo usuwa przeplot; drugi filtr
   w programie nagrywającym tylko zmiękcza wtedy obraz.
 
-`capture_dshow.py` (Windows, eksperymentalny) nagrywa wprost z urządzenia DirectShow przez
-ffmpeg: każda klatka urządzenia raz, bezstratnie, bez skalowania i bez konwersji kolorów.
+`capture_dshow.py` (Windows) nagrywa wprost z urządzenia DirectShow przez ffmpeg: każda klatka
+urządzenia raz, bezstratnie (FFV1, w formacie pikseli urządzenia), bez skalowania i bez konwersji
+kolorów, dźwięk nieskompresowany:
+
+```
+python capture_dshow.py --list
+python capture_dshow.py --video "USB Video" --audio "Microphone (USB Audio)" --out kaseta1.mkv --minutes 60
+```
+
+Najpierw zamknij każdy inny program, który używa urządzenia. Nagranie kończy się według zegara
+po `--minutes` (albo gdy pojawi się plik `<out>.stop`). Sprawdzone na razie na jednym grabberze:
+56-minutowa kaseta dała 84 082 klatki bez ani jednej przerwy w znacznikach czasu urządzenia.
+
+Magnetowid rzadko gra dokładnie z nominalną prędkością (zmierzono 0,1% za szybko), więc zgranie,
+które zachowuje każdą klatkę, ma odrobinę więcej klatek, niż dźwięk ma sekund. `capture_dshow.py`
+zapisuje ten stosunek obok zgrania, a `init_project.py` go przejmuje; mając drugie zgranie
+zrobione programem nagrywającym jako odniesienie, `audio_align.py --write` mierzy go co do
+milisekundy i znajduje też przesunięcie dźwięku względem obrazu. Etapy końcowe przepróbkowują
+wtedy dźwięk tak, by pasował — co przywraca też wysokość dźwięku, z jaką kaseta została nagrana.
+
+`find_content.py` wypisuje fragmenty zgrania, w których w ogóle jest obraz (zgranie zaczyna się,
+zanim taśma ruszy, i trwa po jej końcu), i potrafi zapisać je jako `keep`.
 
 ## Kilka zgrań jednej kasety
 

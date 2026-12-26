@@ -29,6 +29,9 @@ S = dict(
     flat_std=4.0,      # a thumbnail with less contrast than this says nothing (black, blank screen)
     min_overlap=250,   # frames two captures must share at an offset for it to be considered
     reach=15,          # how far the offset may wander from the coarse one (dropped / repeated frames)
+    drift=0.0015,      # ... plus this many frames per frame of capture: a capture that takes every frame of
+                       # the device and one made by a recording program on the computer's clock slide
+                       # apart steadily (a tape deck is rarely on the nominal speed; 0.1 % was measured)
     smooth=9,          # frames over which the match cost is averaged
     switch=0.04,       # cost of changing the offset by one frame
     sim_ok=0.80,       # pairs less similar than this (median over `gate` frames) are not the same moment
@@ -169,7 +172,7 @@ def coarse(sa, va, sb, vb):
 
 def follow(sa, va, sb, vb, d0):
     """Offset of every frame of b (shortest path through the match costs). Returns (offsets, similarity)."""
-    r = S["reach"]
+    r = S["reach"] + int(np.ceil(S["drift"] * max(len(sa), len(sb)) / 2))
     nb, na = len(sb), len(sa)
     offs = np.arange(d0 - r, d0 + r + 1)
     K = len(offs)

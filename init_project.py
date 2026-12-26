@@ -50,6 +50,33 @@ cfg = dict(source=os.path.abspath(a.source), extra_sources=[os.path.abspath(e) f
            output=os.path.abspath(a.output) if a.output else os.path.splitext(os.path.abspath(a.source))[0] + " - repaired.mp4",
            ffmpeg=ff, crop=[int(x) for x in a.crop.split(",")], output_size=[int(x) for x in a.size.lower().split("x")],
            width=int(st["width"]), height=int(st["height"]), fps=[num, den], frames=frames, color=color)
+
+# what the extra captures are like: one made another way may differ in size or colour coding
+info = []
+for e in cfg["extra_sources"]:
+    if not os.path.exists(e):
+        sys.exit("no such file: " + e)
+    o = subprocess.run([probe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,color_space", "-of", "json", e],
+                       capture_output=True, text=True).stdout
+    es = json.loads(o)["streams"][0]
+    info.append(dict(path=e, width=int(es["width"]), height=int(es["height"]), space=known(es.get("color_space"))))
+    if (info[-1]["width"], info[-1]["height"], info[-1]["space"]) != (cfg["width"], cfg["height"], color.get("space")):
+        print(f"  {os.path.basename(e)}: {es['width']}x{es['height']} {info[-1]['space']} - will be brought to the main capture's size and colour coding")
+if info:
+    cfg["extra_info"] = info
+
+# the sound: its sample rate, and how much it has to be stretched to fit the frames (capture_dshow.py measures that)
+o = subprocess.run([probe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "json", a.source],
+                   capture_output=True, text=True).stdout
+au = json.loads(o or "{}").get("streams") or []
+if au:
+    cfg["audio_rate"] = int(au[0]["sample_rate"])
+side = a.source + ".capture.json"
+if os.path.exists(side):
+    cap = json.load(open(side))
+    if cap.get("audio_stretch"):
+        cfg["audio_stretch"] = cap["audio_stretch"]
+        print(f"  sound will be stretched by {cap['audio_stretch']} (measured at capture; audio_align.py can refine it)")
 os.makedirs(a.work, exist_ok=True)
 p = os.path.join(a.work, "project.json")
 with open(p, "w", encoding="utf-8") as f:

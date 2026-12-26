@@ -77,8 +77,28 @@ Two things spoil that before the file exists, and no later stage can undo them:
 * **Deinterlacing what is not interlaced.** Many USB grabbers deinterlace by themselves; a second
   deinterlacer in the recording program then only softens the picture.
 
-`capture_dshow.py` (Windows, experimental) records straight from a DirectShow device with ffmpeg:
-every device frame once, lossless, no scaling, no colour conversion.
+`capture_dshow.py` (Windows) records straight from a DirectShow device with ffmpeg: every device
+frame once, lossless (FFV1, the device's own pixel format), no scaling, no colour conversion,
+uncompressed sound:
+
+```
+python capture_dshow.py --list
+python capture_dshow.py --video "USB Video" --audio "Microphone (USB Audio)" --out tape1.mkv --minutes 60
+```
+
+Close every other program that uses the device first. The recording ends by the clock after
+`--minutes` (or when a file `<out>.stop` appears). Tried on one grabber so far: a 56-minute tape
+came out as 84,082 frames without a single gap in the device's time stamps.
+
+A tape deck rarely runs at exactly the nominal speed (0.1 % fast was measured), so a capture that
+keeps every frame has slightly more frames than the sound has seconds. `capture_dshow.py` writes
+the ratio next to the capture and `init_project.py` takes it over; with a second capture made by
+a recording program as reference, `audio_align.py --write` measures it to the millisecond and
+also finds the offset between sound and picture. The final stages then resample the sound to
+fit — which puts back the pitch the tape was recorded with.
+
+`find_content.py` lists the stretches of the capture that have a picture at all (a capture
+starts before the tape plays and runs on after it has ended) and can write them as `keep`.
 
 ## Several captures of one tape
 
