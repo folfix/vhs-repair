@@ -65,6 +65,21 @@ stage in the project folder. Run it again after an interruption: finished chunks
 The film is written next to the capture as `<name> - repaired.mp4` unless `--output` says
 otherwise.
 
+## Capturing
+
+The stages expect progressive frames at a constant rate in which every frame is a new moment.
+Two things spoil that before the file exists, and no later stage can undo them:
+
+* **Repeated frames.** A streaming or screen-recording program draws the device's picture on its
+  own clock; when the clocks drift close, it shows one device frame twice and skips the next. On
+  the test tape one capture had 8 seconds out of every 40 in which every other frame was a
+  repeat. `sync_sources.py` reports the repeated frames of every capture — look at that number.
+* **Deinterlacing what is not interlaced.** Many USB grabbers deinterlace by themselves; a second
+  deinterlacer in the recording program then only softens the picture.
+
+`capture_dshow.py` (Windows, experimental) records straight from a DirectShow device with ffmpeg:
+every device frame once, lossless, no scaling, no colour conversion.
+
 ## Several captures of one tape
 
 Every playback of a tape is damaged in slightly different places — tracking, head clogging and
@@ -77,11 +92,19 @@ python run_all.py --work D:\work\tape1
 ```
 
 The extra captures need not start at the same moment, need not cover the whole tape, and may
-have dropped frames: `sync_sources.py` finds which frame shows the same moment, `merge_sources.py`
-registers the frames to each other (the captures differ by a small shift, line jitter and
-levels) and replaces what is damaged in the main capture and intact in another. With three or
-more captures every pixel is additionally decided by majority. The main capture defines the
-frame numbers and the sound.
+have dropped or repeated frames: `sync_sources.py` finds which frame shows the same moment and
+leaves out frames a capture merely repeats; `merge_sources.py` registers the frames to each other
+(the captures differ by a small shift, line jitter and levels). A pixel of the main capture is
+then replaced by another capture's pixel only when the evidence is in time, not in shape: the
+main capture's own previous and next frame (motion-compensated) agree with each other, the main
+frame is off both, and the other capture fits both in brightness and colour — or two extra
+captures agree against it. A frame the main capture repeats or lost as a whole is replaced by
+another capture's frame of that moment. The main capture defines the frame numbers and the sound.
+
+What to expect: the merge pays off where the main capture is damaged and another is not. On a
+main capture that is already clean it changes very little (on the test tape about 0.01 % of the
+picture, of which roughly 7 in 10 pixels measurably improved and 1 in 10 got worse) — choose the
+best capture as the main one; the others are insurance, not a second coat of paint.
 
 If you add a capture after the film has already been processed, put it into `extra_sources` in
 `project.json` and run

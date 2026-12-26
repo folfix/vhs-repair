@@ -66,6 +66,22 @@ w folderze projektu. Po przerwaniu wystarczy uruchomić ponownie: gotowe fragmen
 
 Film jest zapisywany obok zgrania jako `<nazwa> - repaired.mp4`, chyba że podano `--output`.
 
+## Zgrywanie
+
+Etapy oczekują klatek progresywnych w stałym tempie, z których każda pokazuje nowy moment.
+Dwie rzeczy psują to, zanim plik powstanie, i żaden późniejszy etap ich nie cofnie:
+
+* **Powtórzone klatki.** Program do transmisji albo nagrywania ekranu rysuje obraz z urządzenia
+  według własnego zegara; gdy zegary się schodzą, pokazuje jedną klatkę urządzenia dwa razy,
+  a następną pomija. Na kasecie testowej jedno zgranie miało 8 sekund na każde 40, w których co
+  druga klatka była powtórzeniem. `sync_sources.py` podaje liczbę powtórzonych klatek każdego
+  zgrania — warto na nią spojrzeć.
+* **Usuwanie przeplotu, którego nie ma.** Wiele grabberów USB samo usuwa przeplot; drugi filtr
+  w programie nagrywającym tylko zmiękcza wtedy obraz.
+
+`capture_dshow.py` (Windows, eksperymentalny) nagrywa wprost z urządzenia DirectShow przez
+ffmpeg: każda klatka urządzenia raz, bezstratnie, bez skalowania i bez konwersji kolorów.
+
 ## Kilka zgrań jednej kasety
 
 Każde odtworzenie kasety uszkadza obraz w trochę innych miejscach — tracking, zabrudzenie
@@ -78,11 +94,20 @@ python run_all.py --work D:\praca\kaseta1
 ```
 
 Dodatkowe zgrania nie muszą zaczynać się w tym samym momencie, nie muszą obejmować całej kasety
-i mogą mieć zgubione klatki: `sync_sources.py` znajduje klatki pokazujące ten sam moment,
-a `merge_sources.py` dopasowuje je do siebie (zgrania różnią się małym przesunięciem, drganiem
-linii i poziomami) i podmienia to, co w głównym zgraniu jest zniszczone, a w innym całe.
-Przy trzech i więcej zgraniach o każdym pikselu dodatkowo decyduje większość. Główne zgranie
-wyznacza numerację klatek i dźwięk.
+i mogą mieć zgubione albo powtórzone klatki: `sync_sources.py` znajduje klatki pokazujące ten sam
+moment i pomija klatki, które zgranie tylko powtarza; `merge_sources.py` dopasowuje klatki do
+siebie (zgrania różnią się małym przesunięciem, drganiem linii i poziomami). Piksel głównego
+zgrania jest potem podmieniany pikselem innego zgrania tylko wtedy, gdy dowód leży w czasie,
+a nie w kształcie: poprzednia i następna klatka głównego zgrania (po kompensacji ruchu) zgadzają
+się ze sobą, klatka główna odstaje od obu, a inne zgranie pasuje do obu jasnością i kolorem —
+albo dwa dodatkowe zgrania zgadzają się przeciwko niej. Klatka, którą główne zgranie powtarza
+albo straciło w całości, jest zastępowana klatką innego zgrania z tego samego momentu. Główne
+zgranie wyznacza numerację klatek i dźwięk.
+
+Czego się spodziewać: łączenie opłaca się tam, gdzie główne zgranie jest uszkodzone, a inne nie.
+W zgraniu, które już jest czyste, zmienia bardzo mało (na kasecie testowej ok. 0,01% obrazu,
+z czego mniej więcej 7 na 10 pikseli mierzalnie się poprawiło, a 1 na 10 pogorszył) — na główne
+wybierz najlepsze zgranie; pozostałe to ubezpieczenie, a nie druga warstwa farby.
 
 Jeśli dodajesz zgranie po tym, jak film został już przetworzony, dopisz je do `extra_sources`
 w `project.json` i uruchom:
