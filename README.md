@@ -101,12 +101,21 @@ a recording program as reference, `audio_align.py --write` measures it to the mi
 also finds the offset between sound and picture. The final stages then resample the sound to
 fit — which puts back the pitch the tape was recorded with.
 
+A camcorder tape is usually mono, and played into a stereo capture card it arrives in one channel
+only — the film would play from one speaker. `init_project.py` notices that and writes
+`"audio_channel": "left"` (or `"right"`) into `project.json`, which puts that channel on both.
+
+`resound.py` gives a finished film a new soundtrack after `audio_offset`, `audio_stretch` or
+`audio_channel` have changed (lip sync a frame or two off is the usual reason) — in under a
+minute, because the picture stream is copied, not encoded again.
+
 `find_content.py` lists the stretches of the capture that have a picture at all (a capture
 starts before the tape plays and runs on after it has ended) and can write them as `keep`.
 
 `check_capture.py` looks a fresh capture over before hours of processing are spent on it:
-repeated frames, gaps in the device's time stamps, how loud the sound is (a silent capture looks
-fine until someone plays it), where the picture is, and the blank edges to crop.
+repeated frames, gaps in the device's time stamps, how loud the sound is and in which channels
+(a silent capture looks fine until someone plays it), where the picture is, and the blank edges
+to crop.
 
 ## Several captures of one tape
 

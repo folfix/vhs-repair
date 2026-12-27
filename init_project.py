@@ -71,6 +71,15 @@ o = subprocess.run([probe, "-v", "error", "-select_streams", "a:0", "-show_entri
 au = json.loads(o or "{}").get("streams") or []
 if au:
     cfg["audio_rate"] = int(au[0]["sample_rate"])
+    # a mono tape played into a stereo capture card often arrives in one channel only
+    import re
+    o = subprocess.run([ff, "-hide_banner", "-nostats", "-i", a.source, "-vn", "-af",
+                        "astats=measure_overall=none:measure_perchannel=RMS_level", "-f", "null", "-"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
+    lv = [float(v) if v not in ("-inf", "nan") else -200.0 for v in re.findall(r"RMS level dB:\s*(-?inf|nan|-?[\d.]+)", o)]
+    if len(lv) == 2 and abs(lv[0] - lv[1]) >= 30:
+        cfg["audio_channel"] = "left" if lv[0] > lv[1] else "right"
+        print(f"  sound is in the {cfg['audio_channel']} channel only ({lv[0]:.0f} / {lv[1]:.0f} dB): it will be put on both speakers")
 side = a.source + ".capture.json"
 if os.path.exists(side):
     cap = json.load(open(side))

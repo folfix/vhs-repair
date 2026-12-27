@@ -93,6 +93,26 @@ def concat_list(directory, chunks):
     return lst
 
 
+_PAN = {"left": "pan=stereo|c0=c0|c1=c0", "right": "pan=stereo|c0=c1|c1=c1",
+        "mix": "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1"}
+
+
+def channel_levels(path):
+    """Mean level (dB) of every channel of the first sound stream of a file; [] without sound.
+    A mono camcorder tape played into a stereo capture card often arrives in ONE channel only."""
+    import re, subprocess
+    out = subprocess.run([V.FF, "-hide_banner", "-nostats", "-i", path, "-vn", "-af", "astats=measure_overall=none:measure_perchannel=RMS_level",
+                          "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr
+    return [float(v) if v not in ("-inf", "nan") else -200.0 for v in re.findall(r"RMS level dB:\s*(-?inf|nan|-?[\d.]+)", out)]
+
+
+def lone_channel(levels, gap=30.0):
+    """"left" / "right" when a stereo track carries sound in one channel only, else ""."""
+    if len(levels) != 2 or abs(levels[0] - levels[1]) < gap:
+        return ""
+    return "left" if levels[0] > levels[1] else "right"
+
+
 def audio_graph(keep, src_index=1):
     """filter_complex text that cuts the sound of input `src_index` to the kept frame ranges
     (short fades at the cuts) and joins the pieces; the result is labelled [a].
@@ -100,10 +120,13 @@ def audio_graph(keep, src_index=1):
     A tape deck that runs a little off its nominal speed makes the sound last slightly longer or
     shorter than the frames at the nominal frame rate: the sound is first resampled by
     project.json's audio_stretch (which also restores the recorded pitch) and moved by
-    audio_offset, so that the frame times below hold for it."""
+    audio_offset, so that the frame times below hold for it. audio_channel puts a one-channel
+    recording on both speakers."""
     pre, src = "", f"[{src_index}:a]"
-    if abs(C.AUDIO_STRETCH - 1.0) > 1e-7 or abs(C.AUDIO_OFFSET) > 1e-4:
-        ch = []
+    if C.AUDIO_CHANNEL and C.AUDIO_CHANNEL not in _PAN:
+        raise SystemExit(f"project.json: audio_channel must be one of {sorted(_PAN)} or empty")
+    if C.AUDIO_CHANNEL or abs(C.AUDIO_STRETCH - 1.0) > 1e-7 or abs(C.AUDIO_OFFSET) > 1e-4:
+        ch = [_PAN[C.AUDIO_CHANNEL]] if C.AUDIO_CHANNEL else []
         if abs(C.AUDIO_STRETCH - 1.0) > 1e-7:
             if not C.AUDIO_RATE:
                 raise SystemExit("project.json has audio_stretch but no audio_rate")

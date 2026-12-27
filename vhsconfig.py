@@ -16,7 +16,9 @@ A project is a working folder that holds `project.json` (written by init_project
   "audio_rate": 44100,                         sample rate of the main capture's sound
   "audio_stretch": 1.000964,                   the sound is resampled to last this many times longer (tape deck
                                                speed: see capture_dshow.py, audio_align.py); 1 = leave alone
-  "audio_offset": 0.0                          seconds the sound is moved later (negative: earlier)
+  "audio_offset": 0.0,                         seconds the sound is moved later (negative: earlier)
+  "audio_channel": "left"                      a mono tape recorded into one channel of a stereo capture: "left" or
+                                               "right" puts that channel on both speakers, "mix" the sum; "" = as it is
 }
 
 Which folder is the project: the environment variable VHS_WORK, otherwise the current directory.
@@ -62,6 +64,7 @@ EXTRA_INFO = {os.path.normcase(os.path.abspath(e["path"])): e for e in (_c.get("
 AUDIO_RATE = int(_c.get("audio_rate") or 0)
 AUDIO_STRETCH = float(_c.get("audio_stretch") or 1.0)
 AUDIO_OFFSET = float(_c.get("audio_offset") or 0.0)
+AUDIO_CHANNEL = str(_c.get("audio_channel") or "")
 
 
 def path(*parts):

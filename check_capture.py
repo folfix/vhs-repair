@@ -62,6 +62,14 @@ if __name__ == "__main__":
         if float(mean.group(1)) < -55:
             print("  ! next to silent - wrong sound input, a muted source or a loose cable")
             bad = True
+        import vhsdenoise as DN
+        lv = DN.channel_levels(C.SOURCE)
+        if len(lv) == 2:
+            print(f"       channels: left {lv[0]:.1f} dB, right {lv[1]:.1f} dB")
+            one = DN.lone_channel(lv)
+            if one and C.AUDIO_CHANNEL != one:
+                print(f'  ! the sound is in the {one} channel only: set "audio_channel": "{one}" in project.json, '
+                      f"or the film plays from one speaker")
     else:
         print("sound: none in the file")
         bad = True

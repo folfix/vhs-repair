@@ -104,12 +104,21 @@ zrobione programem nagrywającym jako odniesienie, `audio_align.py --write` mier
 milisekundy i znajduje też przesunięcie dźwięku względem obrazu. Etapy końcowe przepróbkowują
 wtedy dźwięk tak, by pasował — co przywraca też wysokość dźwięku, z jaką kaseta została nagrana.
 
+Kaseta z kamery jest zwykle mono i po wpięciu w stereofoniczną kartę trafia tylko do jednego
+kanału — film grałby z jednego głośnika. `init_project.py` to wykrywa i wpisuje do `project.json`
+`"audio_channel": "left"` (albo `"right"`), co kładzie ten kanał na oba.
+
+`resound.py` daje gotowemu filmowi nową ścieżkę dźwiękową po zmianie `audio_offset`,
+`audio_stretch` albo `audio_channel` (zwykle chodzi o synchronizację ust przesuniętą o klatkę czy
+dwie) — w niecałą minutę, bo obraz jest kopiowany, a nie kodowany od nowa.
+
 `find_content.py` wypisuje fragmenty zgrania, w których w ogóle jest obraz (zgranie zaczyna się,
 zanim taśma ruszy, i trwa po jej końcu), i potrafi zapisać je jako `keep`.
 
 `check_capture.py` ogląda świeże zgranie, zanim pójdą na nie godziny obliczeń: powtórzone klatki,
-przerwy w znacznikach czasu urządzenia, głośność dźwięku (nieme zgranie wygląda dobrze, dopóki
-ktoś go nie odsłucha), gdzie jest obraz i jakie puste krawędzie przyciąć.
+przerwy w znacznikach czasu urządzenia, głośność dźwięku i w których kanałach on jest (nieme
+zgranie wygląda dobrze, dopóki ktoś go nie odsłucha), gdzie jest obraz i jakie puste krawędzie
+przyciąć.
 
 ## Kilka zgrań jednej kasety
 
