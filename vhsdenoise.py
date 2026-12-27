@@ -122,27 +122,31 @@ def audio_graph(keep, src_index=1):
     project.json's audio_stretch (which also restores the recorded pitch) and moved by
     audio_offset, so that the frame times below hold for it. audio_channel puts a one-channel
     recording on both speakers."""
-    pre, src = "", f"[{src_index}:a]"
     if C.AUDIO_CHANNEL and C.AUDIO_CHANNEL not in _PAN:
         raise SystemExit(f"project.json: audio_channel must be one of {sorted(_PAN)} or empty")
-    if C.AUDIO_CHANNEL or abs(C.AUDIO_STRETCH - 1.0) > 1e-7 or abs(C.AUDIO_OFFSET) > 1e-4:
-        ch = [_PAN[C.AUDIO_CHANNEL]] if C.AUDIO_CHANNEL else []
-        if abs(C.AUDIO_STRETCH - 1.0) > 1e-7:
-            if not C.AUDIO_RATE:
-                raise SystemExit("project.json has audio_stretch but no audio_rate")
-            ch += [f"asetrate={C.AUDIO_RATE / C.AUDIO_STRETCH:.4f}", "aresample=48000"]
-        if C.AUDIO_OFFSET > 1e-4:
-            ch.append(f"adelay={C.AUDIO_OFFSET * 1000:.1f}:all=1")
-        elif C.AUDIO_OFFSET < -1e-4:
-            ch += [f"atrim=start={-C.AUDIO_OFFSET:.4f}", "asetpts=PTS-STARTPTS"]
-        n = len(keep)
-        pre = f"[{src_index}:a]" + ",".join(ch) + (f",asplit={n}" if n > 1 else "") + "".join(f"[s{i}]" for i in range(n)) + ";"
+    # The time stamps a capture program puts on the sound come from the computer's clock and wander
+    # against the samples themselves (measured: 60 ms over 45 minutes, plus a jump at the start).
+    # Picture and sound are both counted by the capture device, so the samples are the truth: the
+    # sound is put on its own sample count first, and leaves with time stamps that say the same.
+    ch = ["asetpts=STARTPTS+N/SR/TB"]
+    if C.AUDIO_CHANNEL:
+        ch.append(_PAN[C.AUDIO_CHANNEL])
+    if abs(C.AUDIO_STRETCH - 1.0) > 1e-7:
+        if not C.AUDIO_RATE:
+            raise SystemExit("project.json has audio_stretch but no audio_rate")
+        ch += [f"asetrate={C.AUDIO_RATE / C.AUDIO_STRETCH:.4f}", "aresample=48000"]
+    if C.AUDIO_OFFSET > 1e-4:
+        ch.append(f"adelay={C.AUDIO_OFFSET * 1000:.1f}:all=1")
+    elif C.AUDIO_OFFSET < -1e-4:
+        ch += [f"atrim=start={-C.AUDIO_OFFSET:.4f}", "asetpts=PTS-STARTPTS"]
+    n = len(keep)
+    pre = f"[{src_index}:a]" + ",".join(ch) + (f",asplit={n}" if n > 1 else "") + "".join(f"[s{i}]" for i in range(n)) + ";"
     parts = []
     for i, (s, e) in enumerate(keep):
         d = (e - s) / V.FPS
-        parts.append(f"{f'[s{i}]' if pre else src}atrim={s / V.FPS:.3f}:{e / V.FPS:.3f},asetpts=PTS-STARTPTS,"
+        parts.append(f"[s{i}]atrim={s / V.FPS:.3f}:{e / V.FPS:.3f},asetpts=PTS-STARTPTS,"
                      f"afade=t=in:st=0:d=0.02,afade=t=out:st={d - 0.02:.3f}:d=0.02[a{i}]")
-    return pre + ";".join(parts) + ";" + "".join(f"[a{i}]" for i in range(len(keep))) + f"concat=n={len(keep)}:v=0:a=1[a]"
+    return pre + ";".join(parts) + ";" + "".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,asetpts=N/SR/TB[a]"
 
 
 class G:
