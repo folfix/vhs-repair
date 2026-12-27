@@ -129,9 +129,19 @@ siebie (zgrania różnią się małym przesunięciem, drganiem linii i poziomami
 zgrania jest potem podmieniany pikselem innego zgrania tylko wtedy, gdy dowód leży w czasie,
 a nie w kształcie: poprzednia i następna klatka głównego zgrania (po kompensacji ruchu) zgadzają
 się ze sobą, klatka główna odstaje od obu, a inne zgranie pasuje do obu jasnością i kolorem —
-albo dwa dodatkowe zgrania zgadzają się przeciwko niej. Klatka, którą główne zgranie powtarza
-albo straciło w całości, jest zastępowana klatką innego zgrania z tego samego momentu. Główne
-zgranie wyznacza numerację klatek i dźwięk.
+albo dwa dodatkowe zgrania zgadzają się przeciwko niej. Główne zgranie wyznacza numerację klatek
+i dźwięk.
+
+Klatka, dla której główne zgranie nie ma obrazu, jest zastępowana w całości klatką innego zgrania
+z tego samego momentu: klatka powtórzona albo zgubiona, klatka zalana zakłóceniami, klatka
+rozsypana po utracie śledzenia ścieżki. Najwięcej daje to na stykach nagrań na kasecie: tam
+magnetowid gubi obraz na sekundę i przy każdym odtworzeniu gubi go trochę inaczej, więc jedno
+zgranie często ma jeszcze klatki, które w innym są śmieciami. Takie klatki do niczego nie pasują
+i nie da się ich dopasować, dlatego klatki innych zgrań są dla nich brane według przesunięcia
+z sąsiedztwa przerwy. Klatkę rozpoznaje się po tym, że jest sama — nie kontynuuje obrazu sprzed
+niej i żadne inne zgranie nie pokazuje tego samego (przy cięciu sceny zgrania potwierdzają się
+nawzajem) — a klatka zastępcza musi kontynuować obraz wyraźnie lepiej niż ona. Na kasecie
+testowej odzyskało to ok. 2 sekund, które najlepsze zgranie straciło na dwóch stykach.
 
 Czego się spodziewać: łączenie opłaca się tam, gdzie główne zgranie jest uszkodzone, a inne nie.
 W zgraniu, które już jest czyste, zmienia bardzo mało (na kasecie testowej ok. 0,01% obrazu,

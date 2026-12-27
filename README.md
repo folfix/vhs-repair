@@ -126,8 +126,18 @@ leaves out frames a capture merely repeats; `merge_sources.py` registers the fra
 then replaced by another capture's pixel only when the evidence is in time, not in shape: the
 main capture's own previous and next frame (motion-compensated) agree with each other, the main
 frame is off both, and the other capture fits both in brightness and colour — or two extra
-captures agree against it. A frame the main capture repeats or lost as a whole is replaced by
-another capture's frame of that moment. The main capture defines the frame numbers and the sound.
+captures agree against it. The main capture defines the frame numbers and the sound.
+
+A frame the main capture has no picture for is replaced as a whole by another capture's frame of
+that moment: a frame it repeats or lost, a frame drowned in dropouts, a frame torn apart by a
+loss of tracking. This matters most at the seams between recordings on the tape: there a deck
+loses the picture for a second, and it loses it a little differently on every playback, so one
+capture often still has the frames another turned into garbage. Such frames match nothing and
+cannot be aligned, so the other captures' frames for them are taken from the offset around the
+gap. The frame is recognised by being on its own — it does not continue the picture before it and
+no other capture shows the same (at a scene cut the captures confirm each other) — and the
+stand-in has to continue the picture clearly better than it does. On the test tape this brought
+back about 2 seconds that the best capture had lost at two seams.
 
 What to expect: the merge pays off where the main capture is damaged and another is not. On a
 main capture that is already clean it changes very little (on the test tape about 0.01 % of the

@@ -2,9 +2,10 @@
 redone), delete only the intermediate results that depend on those frames, so that run_all.py
 recomputes just that part of the film.
 
-  invalidate.py [--range A-B] [--reach 7500] [--dry]
+  invalidate.py [--range A-B[,C-D...]] [--reach 7500] [--dry]
 
-Without --range the frames covered by the merged chunks (stage 0) are taken.
+Without --range the frames covered by the merged chunks (stage 0) are taken. Several ranges are
+handled one by one: what lies between them stays.
   repaired/  chunks touching the range (a chunk depends only on frames close to it)
   keys/      key frames of the shots touching the range
   plated/    chunks of all shots within --reach frames of the range (the scene plate may have
@@ -28,11 +29,11 @@ else:
     spans = [(x, y) for x, y, _ in V.merged_chunks()]
 if not spans:
     raise SystemExit("nothing to invalidate: no --range and no merged chunks")
-lo, hi = min(s[0] for s in spans), max(s[1] for s in spans)
 shots = scene_bounds()
 touch = lambda x, y, p, q: x < q and p < y                 # [x, y) overlaps [p, q)
-near = [(s, e) for s, e in shots if touch(s, e, lo - a.reach, hi + a.reach)]
-own = [(s, e) for s, e in shots if touch(s, e, lo, hi)]
+hit = lambda x, y, m: any(touch(x, y, p - m, q + m) for p, q in spans)     # ... one of the ranges, widened by m
+near = [(s, e) for s, e in shots if hit(s, e, a.reach)]
+own = [(s, e) for s, e in shots if hit(s, e, 0)]
 
 
 def chunks(folder, pattern=r"chunk_(\d+)_(\d+)\."):
@@ -44,7 +45,7 @@ def chunks(folder, pattern=r"chunk_(\d+)_(\d+)\."):
 
 gone = []
 for x, y, p in chunks("repaired"):
-    if touch(x, y, lo - 60, hi + 60):
+    if hit(x, y, 60):
         gone.append(p)
 for x, y, p in chunks("keys", r"keys_(\d+)_(\d+)\."):
     if any(touch(x, y, s, e) for s, e in own):
@@ -56,7 +57,8 @@ for folder in ("plated", "denoised"):
     if os.path.exists(C.path(folder, "concat.txt")):
         gone.append(C.path(folder, "concat.txt"))
 size = sum(os.path.getsize(p) for p in gone)
-print(f"changed frames {lo}-{hi}: {len(own)} shot(s) touched, {len(near)} within reach; "
+print(f"changed frames in {len(spans)} range(s), {min(s[0] for s in spans)}-{max(s[1] for s in spans)}: "
+      f"{len(own)} shot(s) touched, {len(near)} within reach; "
       f"{len(gone)} files, {size / 1e9:.1f} GB {'would be ' if a.dry else ''}deleted")
 if not a.dry:
     for p in gone:

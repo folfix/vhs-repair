@@ -4,6 +4,8 @@
 
 Writes lossless chunks (FFV1, YUV 4:4:4) with the main capture's frame numbers for every stretch
 that at least one extra capture covers, plus per-frame statistics. Finished chunks are skipped.
+In the statistics "lost" marks a frame taken as a whole from another capture and "stand_in" says
+which one (1 = the first extra capture).
 """
 import os, sys, json, time, subprocess, argparse
 import numpy as np
@@ -56,7 +58,8 @@ def job(args):
     tmp = base + ".part.mkv"
     enc = V.chunk_writer(tmp)
     rows = []
-    for t, out, st in MG.merge_range(a, b, extras, main_src=None if own else main_path, lost=frozenset(lost)):
+    for t, out, st in MG.merge_range(a, b, extras, main_src=None if own else main_path, lost=frozenset(lost),
+                                     guessed=SY.load_guessed(sync_file)):
         enc.stdin.write(np.ascontiguousarray(out.transpose(2, 0, 1)).tobytes())
         rows.append([t] + [round(st[k], 5) for k in MG.KEYS])
     enc.stdin.close()
@@ -79,8 +82,8 @@ if __name__ == "__main__":
     if not extras:
         sys.exit("no extra captures in " + a.sync)
     covered = np.zeros(len(extras[0][1]), bool)
-    for _, mp in extras:
-        covered |= mp >= 0
+    for (_, mp), gs in zip(extras, SY.load_guessed(a.sync)):
+        covered |= (mp >= 0) | (gs >= 0)
     own = os.path.normcase(os.path.abspath(main_path)) == os.path.normcase(os.path.abspath(V.SRC))
     ranges = [tuple(int(x) for x in r.split("-")) for r in a.ranges.split(",")] if a.ranges else \
         (C.KEEP if own else [(0, len(covered))])

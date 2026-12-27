@@ -41,6 +41,8 @@ if __name__ == "__main__":
         if not pe["cfr"]:
             print("       ! variable frame rate - frame numbers may be unreliable")
         mp, rep = SY.align(a.main, e, a.cache)
+        gs = SY.guess(mp, rep["frames"], SY.repeats(e, a.cache))
+        rep["guessed"] = SY.runs(gs)
         res["extras"].append(rep)
         sure = rep["score"] > 0.6 and rep["score"] > rep["runner_up"] + 0.15
         print(f"       offset {rep['offset']:+d} frames, similarity at the offset {rep['score']:.3f} "
@@ -53,6 +55,8 @@ if __name__ == "__main__":
             print(f"         main {s:6d}-{t:6d}  <->  extra {j0:6d}-{j0 + t - s:6d}   (offset {s - j0:+d})")
         if len(rep["runs"]) > 12:
             print(f"         ... {len(rep['runs']) - 12} more")
+        print(f"       frames next to a matched stretch that could not be matched themselves: {int((gs >= 0).sum())} "
+              f"(the frame of this capture is guessed from the offset; used only where the main capture has no picture)")
         if rep["neighbour_cost_ratio"] == rep["neighbour_cost_ratio"] and rep["neighbour_cost_ratio"] < 1.15:
             print("       ! the neighbouring offset matches almost as well: the captures may sit half a frame apart")
         bad |= not sure

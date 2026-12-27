@@ -22,8 +22,17 @@ same moment. For every frame of the main capture:
      Tested on real captures: rules that judge the SHAPE of the difference (streak candidates,
      dense zones) replaced more good pixels than damaged ones, because a clean capture is full of
      thin horizontal detail and two captures never match to the pixel. Agreement over time does.
-  5. a frame the main capture merely repeats (see vhssync) is replaced by another capture's frame
-     of that moment, like a frame lost as a whole.
+  5. a frame the main capture has no picture for is replaced AS A WHOLE by another capture's frame
+     of that moment: a frame listed as lost or merely repeated (see find_lost, vhssync), a frame
+     drowned in dropouts, and a frame torn apart by a loss of tracking. The last kind is typical
+     of the seam between two recordings, where a deck loses the picture for a second - and loses
+     it a little differently on every playback, so one capture often still has what another
+     lost. Such a frame matches nothing, which is why vhssync cannot align it; the other
+     captures' frames for it are guessed from the offset around the gap (vhssync.guess). It is
+     recognised by being on its own: it does not continue the picture shown before, and no other
+     capture confirms it (at a scene cut the captures confirm each other). The stand-in must in
+     turn continue the picture shown before clearly better than the main frame does - or, after
+     a stretch that nothing could read, be confirmed by a second capture.
 
 Nothing is invented: every replaced pixel is a real pixel of another capture of the same moment.
 The result keeps the main capture's frame numbers; the later stages treat it as the source.
@@ -45,7 +54,19 @@ M = dict(
     vouch=0.5,             # share of a candidate blob of another capture the main frame must confirm
     vouch_err=1.5,         # ... with a mean difference of at most this many times the trusted one
     gain_lim=(0.85, 1.18),
-    lost_ok=0.5,           # share of a stand-in frame that must connect to the previous frame
+    lost_ok=0.5,           # share of a frame that must connect to the frame before for it to continue the picture
+    lost_floor=0.35,       # a stand-in must connect at least this much to the frame shown before, and
+    lost_margin=0.15,      # this much better than the main frame does
+    lost_res=16,           # ... with no more than this difference left (levels, half-size picture)
+    lost_same=0.55,        # share of the main frame another capture must confirm for it to count as a picture
+    lost_torn=0.70,        # ... and next to a lost frame, where frames are often half gone
+    edge_dark=24.0,        # mean level below which a line at the top or bottom edge carries no picture
+    edge_smear=8,          # blank edge lines of a stand-in: up to this many are filled from the next line,
+    edge_max=40,           # more (up to this many) from the frame shown before
+    lost_strong=0.10,      # a frame with this share of unmistakable damage is no picture any more
+    lost_step=10.0,        # mean change against the previous frame below which a frame is not examined
+    lost_stay=0.05,        # a run of stand-ins stays with one capture unless another connects this much better
+    lost_gap=0.20,         # ... and prefers a capture that also has the next frame (two captures taking turns flicker)
 )
 
 _GX, _GY = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
@@ -156,20 +177,75 @@ def witness(a, b):
     return cv2.remap(b.yuv, maps[0], maps[1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE), valid
 
 
-def stand_in(b, shift, lv, prev_half):
-    """A whole frame of another capture for a frame the main capture lost completely."""
+def connect(half_a, half_b):
+    """Share of frame a that frame b shows as well, once its motion is followed.
+
+    V.raw_flow judges the match against the noise of the pair itself, which lets two frames that
+    differ everywhere (a blank frame and a picture) pass; so the difference left must be small
+    in absolute terms too."""
+    fl, bad = V.raw_flow(half_a, half_b)
+    wh = cv2.remap(half_b, V._GXh + fl[:, :, 0], V._GYh + fl[:, :, 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return float((~bad & (cv2.blur(cv2.absdiff(half_a, wh), (7, 7)) < M["lost_res"])).mean())
+
+
+def stand_in(b, shift, lv):
+    """A whole frame of another capture, brought to the main capture's position and levels, for a
+    frame the main capture lost. Returns (yuv, its half-size picture for motion estimation), or
+    None when that capture has no picture there either."""
+    if float(b.strong.mean()) > M["lost_strong"]:
+        return None
     maps = (_GX + shift[0], _GY + shift[1])
     bw = cv2.remap(b.yuv, maps[0], maps[1], cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
     if lv is not None:
         bw = apply_levels(bw, lv)
-    if float(b.strong.mean()) > 0.10:
-        return None                                   # that capture lost the frame as well
-    if prev_half is not None:
-        half = V.make_half(bw[:, :, 0], cv2.dilate(b.cb | b.cd, V.K_GROW))
-        _, bad = V.raw_flow(prev_half, half)
-        if 1.0 - float(bad.mean()) < M["lost_ok"]:
-            return None
+    return bw, V.make_half(bw[:, :, 0], cv2.dilate(b.cb | b.cd, V.K_GROW))
+
+
+def mend_edges(bw, prev_out):
+    """A capture made another way may end a few lines earlier at the top or bottom than the main
+    one, which shows as a dark line flashing at the edge while its frames stand in. Such blank
+    lines are filled from the nearest line with picture; a wide band (the picture slipped
+    vertically at that moment) from the frame shown before."""
+    rows = bw[:, :, 0].mean(1)
+    for edge in (0, 1):
+        n = 0
+        while n < M["edge_max"] and rows[H - 1 - n if edge else n] < M["edge_dark"]:
+            n += 1
+        if n < 2 or n >= M["edge_max"]:
+            continue                                  # the main capture's own blank line, or a dark scene
+        blank = slice(H - n, H - 1) if edge else slice(1, n)        # the outermost line stays as it is
+        if n > M["edge_smear"] and prev_out is not None:
+            bw[blank] = prev_out[blank]
+        else:
+            bw[blank] = bw[H - n - 1] if edge else bw[n]
     return bw
+
+
+def choose(cands, prev_half, stay, goes_on, c_main, prior, pair):
+    """The stand-in to show, out of [(capture, yuv, half)], or None.
+
+    A frame of another capture is believed when it continues the picture shown before clearly
+    better than the main frame does (c_main) - or simply well, if there is a reason to distrust
+    the main frame anyway (prior: it is listed as lost, drowned in dropouts or next to a lost
+    one). pair: the main frame continues nothing at all, so the picture before may be gone as
+    well (a stretch no capture could read); then two captures showing the same picture at that
+    moment are believed too. -> (score, yuv, capture)"""
+    need = max(M["lost_floor"], c_main + M["lost_margin"])
+    if prior:
+        need = min(need, M["lost_ok"])
+    pick = None
+    for i, bw, h in cands:
+        c = connect(prev_half, h) if prev_half is not None else 0.0
+        if c < need:
+            if not pair:
+                continue
+            c = max([connect(h, h2) for k, _, h2 in cands if k != i], default=0.0)
+            if c < M["lost_ok"]:
+                continue
+        score = c + (M["lost_stay"] if i == stay else 0.0) - (0.0 if goes_on[i] else M["lost_gap"])
+        if pick is None or score > pick[0]:
+            pick = (score, bw, i)
+    return pick
 
 
 def reference(a_yuv, aligned):
@@ -258,58 +334,111 @@ class Cursor:
         return self.frame
 
 
-KEYS = ["taken", "by_time", "by_vote", "usable", "sigma", "cand", "extras", "lost", "gain", "dx", "dy"]
+KEYS = ["taken", "by_time", "by_vote", "usable", "sigma", "cand", "extras", "lost", "gain", "dx", "dy", "stand_in"]
 
 
-def merge_range(a, b, extras, main_src=None, lost=frozenset()):
+def merge_range(a, b, extras, main_src=None, lost=frozenset(), guessed=None):
     """Yield (frame number, merged yuv, stats) for main frames [a, b).
 
-    extras: [(path, map)] where map[t] is the frame of that capture showing main frame t, or -1.
-    lost:   main frames that are garbage as a whole or a mere repeat of the frame before; they are
-            replaced by an extra capture's frame of that moment when one exists (otherwise they
-            stay as read_frames delivers them)."""
+    extras:  [(path, map)] where map[t] is the frame of that capture showing main frame t, or -1.
+    lost:    main frames that are garbage as a whole or a mere repeat of the frame before.
+    guessed: per extra capture a map like the one in extras for frames that could not be matched
+             (vhssync.guess), or None.
+
+    A frame of the main capture is replaced as a whole by another capture's frame of that moment
+    when it is listed as lost, when it is drowned in dropouts, or when it does not continue the
+    picture shown before AND shows something else than every other capture does at that moment
+    (at a scene cut the captures agree with each other; a frame torn apart by a loss of tracking
+    is on its own). The frames right next to a lost one are held to a stricter comparison. See
+    choose() for which capture is believed. When none is, a lost frame stays as read_frames
+    delivers it and any other frame is merged pixel by pixel like every frame."""
     curs = []
-    for path, mp in extras:
-        js = mp[a:b]
+    for i, (path, mp) in enumerate(extras):
+        js = mp[a:b] if guessed is None else np.concatenate([mp[a:b], guessed[i][a:b]])
         js = js[js >= 0]
         curs.append(Cursor(path, int(js.min()), int(js.max())) if js.size else None)
     last = [None] * len(extras)                # last good (shift, levels) per extra
-    prev_half = None
+    stay = -1                                  # the capture the previous stand-in came from
     first = max(0, a - 1)
     it = V.read_frames(first, b - first + 1, src=main_src, raw=True)
     mk = lambda t, yuv: V.F(t, yuv) if yuv is not None else None
     prev = mk(a - 1, next(it)) if first < a else None
     cur = mk(a, next(it))
+    prev_half, prev_out = (prev.half, prev.yuv) if prev is not None else (None, None)
+
+    def at(i, u):
+        """Frame of extra capture i for main frame u: the matched one, else the guessed one, else -1."""
+        mp = extras[i][1]
+        if curs[i] is None or u >= len(mp):
+            return -1
+        return int(mp[u]) if mp[u] >= 0 or guessed is None else int(guessed[i][u])
+
     for t in range(a, b):
         nxt = mk(t + 1, next(it, None))
         fa, yuv = cur, cur.yuv
         st = dict.fromkeys(KEYS, 0.0)
         out = yuv
-        fb = []
+        fb, sure, goes_on = [], [], []
         for i, (path, mp) in enumerate(extras):
-            j = int(mp[t]) if curs[i] is not None else -1
+            j = at(i, t)
+            sure.append(j >= 0 and mp[t] >= 0)
+            goes_on.append(at(i, t + 1) >= 0)
             fr = curs[i].get(j) if j >= 0 else None
-            fb.append(V.F(j, fr) if fr is not None else None)
-        if t in lost:
-            for i, f in enumerate(fb):
-                if f is None or last[i] is None:
-                    continue
-                bw = stand_in(f, last[i][0], last[i][1], prev_half)
-                if bw is not None:
-                    out = bw
-                    st["lost"] = 1.0
-                    st["extras"] = 1.0
-                    break
+            fb.append((j, fr) if fr is not None else None)
+        have = [i for i, f in enumerate(fb) if f is not None]
+        listed = t in lost
+        torn = (t - 1) in lost or (t + 1) in lost         # the frames around a wrecked one are often half gone
+        heavy = float(fa.strong.mean()) > M["lost_strong"]
+        alone = bool(have) and (listed or heavy)
+        look, c_main = alone, 0.0
+        if have and not listed and prev_half is not None and (
+                alone or torn or float(cv2.absdiff(prev_half, fa.half).mean()) >= M["lost_step"]):
+            c_main = connect(prev_half, fa.half)          # does the main frame continue the picture shown before?
+            look = alone or torn or c_main < M["lost_ok"]
+        pick, reg = None, {}
+        if look:
+            for i in have:
+                fb[i] = V.F(*fb[i])
+            if not alone:
+                # does any other capture show the picture of the main frame at this moment? (the
+                # share of it that the pixel-by-pixel merge would trust; measured between captures,
+                # where connect() falls short because their noise and sharpness differ)
+                for i in have:
+                    reg[i] = register(fa, fb[i])
+                alone = max([float(r[1].mean()) for r in reg.values() if r is not None], default=0.0) < (
+                    M["lost_torn"] if torn else M["lost_same"])
+            if alone:
+                cands = []
+                for i in have:
+                    if last[i] is None and prev_out is not None:
+                        # this capture has not been seen next to the main one yet: take its shift
+                        # and levels against the frame shown before
+                        r = register(V.F(t - 1, prev_out), fb[i])
+                        if r is not None and float(r[1].mean()) >= M["lost_same"]:
+                            last[i] = (r[2]["shift"], r[2]["levels"])
+                    s = stand_in(fb[i], last[i][0], last[i][1]) if last[i] is not None else None
+                    if s is not None:
+                        cands.append((i, s[0], s[1]))
+                pick = choose(cands, prev_half, stay, goes_on, c_main, listed or torn or heavy,
+                              not listed and c_main < M["lost_floor"])
+        if pick is not None:
+            out, stay = mend_edges(pick[1], prev_out), pick[2]
+            st["lost"] = st["extras"] = 1.0
+            st["stand_in"] = float(stay + 1)
         else:
+            stay = -1
+        if pick is None and not listed:
             aligned = []
-            for i, f in enumerate(fb):
-                if f is None:
+            for i in have:
+                if not sure[i]:
                     continue
-                r = register(fa, f)
+                f = fb[i] if isinstance(fb[i], V.F) else V.F(*fb[i])
+                r = reg[i] if i in reg else register(fa, f)
                 if r is None:
                     continue
                 aligned.append(r[:2])
-                last[i] = (r[2]["shift"], r[2]["levels"])
+                if float(r[1].mean()) >= M["lost_same"]:          # a fit on a blank or wrecked frame says nothing
+                    last[i] = (r[2]["shift"], r[2]["levels"])
                 st["gain"], st["dx"], st["dy"] = r[2]["levels"][0], r[2]["shift"][0], r[2]["shift"][1]
             if aligned:
                 # the neighbouring frames only serve as witnesses; one that is lost itself is no witness
@@ -318,5 +447,6 @@ def merge_range(a, b, extras, main_src=None, lost=frozenset()):
                 st.update(ms)
                 st["extras"] = float(len(aligned))
         prev_half = V.make_half(out[:, :, 0], fa.cand) if out is yuv else V.make_half(out[:, :, 0], np.zeros((H, W), np.uint8))
+        prev_out = out
         yield t, out, st
         prev, cur = cur, nxt

@@ -40,6 +40,7 @@ S = dict(
     repeat_win=51,     # difference (median over this many frames) is a repeat
     steady=151,        # frames over which the prevailing offset is taken
     steady_tol=0.03,   # a frame is matched at the prevailing offset unless another offset fits this much better
+    bridge=75,         # frames around a matched stretch for which the frame of the other capture is guessed
 )
 
 
@@ -282,13 +283,61 @@ def runs(mp):
     return out
 
 
-def load(sync_file):
-    """-> (main path, [(extra path, map of main frame -> extra frame or -1)])."""
-    j = json.load(open(sync_file, encoding="utf-8"))
+def guess(mp, frames, repeated=None):
+    """Where a frame of the main capture could not be matched: the frame the other capture should
+    show at that moment, going by the offset of the nearest matched frame (at most S["bridge"]
+    frames away). -> map like mp, filled only where mp is -1.
+
+    A frame cannot be matched when it is wrecked in one of the two captures - at the seam between
+    two recordings a tape deck loses the picture for a second, and each playback loses it a little
+    differently. If it is the main capture that lost it, the other capture's frame of that moment
+    is the only picture there is. A guess may be a frame off (the deck slips while it has no
+    picture), so it is only ever used as a whole frame, never to judge single pixels."""
+    n = len(mp)
+    g = np.full(n, -1, np.int32)
+    idx = np.nonzero(mp >= 0)[0]
+    if not idx.size:
+        return g
+    t = np.arange(n)
+    pos = np.searchsorted(idx, t)
+    before, after = idx[np.clip(pos - 1, 0, len(idx) - 1)], idx[np.clip(pos, 0, len(idx) - 1)]
+    far = 10 ** 9
+    db, da = np.where(pos > 0, t - before, far), np.where(pos < len(idx), after - t, far)
+    ref = np.where(db <= da, before, after)
+    j = t - (ref - mp[ref])
+    ok = (mp < 0) & (np.minimum(db, da) <= S["bridge"]) & (j >= 0) & (j < frames)
+    if repeated is not None:
+        ok &= ~repeated[np.clip(j, 0, len(repeated) - 1)]
+    g[ok] = j[ok]
+    # the captures are read front to back: no guess may point behind a frame used earlier
+    hi = np.minimum.accumulate(np.where(mp >= 0, mp, np.iinfo(np.int32).max)[::-1])[::-1]
+    g[(g >= 0) & (g > hi)] = -1
+    last = -1
+    for k in np.nonzero((g >= 0) | (mp >= 0))[0]:
+        v = int(mp[k]) if mp[k] >= 0 else int(g[k])
+        if v < last:
+            g[k] = -1
+        else:
+            last = v
+    return g
+
+
+def _maps(j, key):
     out = []
     for e in j["extras"]:
         mp = np.full(j["main"]["frames"], -1, np.int32)
-        for s, t, j0 in e["runs"]:
+        for s, t, j0 in e.get(key, []):
             mp[s:t] = np.arange(j0, j0 + (t - s))
         out.append((e["path"], mp))
-    return j["main"]["path"], out
+    return out
+
+
+def load(sync_file):
+    """-> (main path, [(extra path, map of main frame -> extra frame or -1)])."""
+    j = json.load(open(sync_file, encoding="utf-8"))
+    return j["main"]["path"], _maps(j, "runs")
+
+
+def load_guessed(sync_file):
+    """-> [map of main frame -> guessed frame of that extra capture, or -1] (see guess())."""
+    return [mp for _, mp in _maps(json.load(open(sync_file, encoding="utf-8")), "guessed")]
